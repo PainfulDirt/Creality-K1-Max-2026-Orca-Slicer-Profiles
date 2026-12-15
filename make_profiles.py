@@ -457,6 +457,10 @@ for mat, m in MATERIALS.items():
         "additional_cooling_fan_speed": [str(m["aux"])],
         # Chamber Heat Soak on the printer waits for this (0 = no wait)
         "chamber_temperature": [str(m.get("chamber_soak", 0))],
+        # PLA: the minimum layer time slowed the outer wall 52..159 mm/s layer
+        # to layer on a 30 mm cube = visible bands; keep the outer wall at one
+        # speed and slow down only the inner features
+        **({"dont_slow_down_outer_wall": ["1"]} if mat.startswith("PLA") else {}),
         **m.get("extra", {}),
         "filament_start_gcode": ["; filament start gcode\n"
                                  f"MPC_SET HEATER=extruder FILAMENT_DENSITY={fmt(m['density'])} FILAMENT_HEAT_CAPACITY={fmt(m['heat'])}\n"

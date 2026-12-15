@@ -98,6 +98,7 @@ Four processes for lithophanes (images whose thickness is the picture), sorted b
 - **Filament start G-code:**
   - `MPC_SET` gives Kalico's MPC hotend control the material's density and heat capacity.
   - `M141` sets the temperature at which the chamber fan kicks in: PLA 35 °C, PETG 40 °C, ABS/ASA 60 °C (so the chamber stays warm).
+- **PLA filaments don't slow down the outer wall** for the minimum layer time ("Don't slow down outer walls"): on small parts the slow-down made the outer wall change speed from layer to layer (52–159 mm/s on a 30 mm cube), which shows as horizontal bands. Only the inner features slow down now.
 - **PETG** uses what printed your good Benchy: 250 °C nozzle, 70 °C bed, flow 0.99. PA is 0.046, from your PA test.
 - **0.2 nozzle:** Arachne walls, and gap fill only on top and bottom surfaces. Orca 2.4.2's gap fill between walls fails on some models at 0.06 and 0.08 mm layers with this nozzle.
 

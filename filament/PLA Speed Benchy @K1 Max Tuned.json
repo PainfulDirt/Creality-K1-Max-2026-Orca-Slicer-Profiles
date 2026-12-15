@@ -77,6 +77,9 @@
     "chamber_temperature": [
         "0"
     ],
+    "dont_slow_down_outer_wall": [
+        "1"
+    ],
     "slow_down_layer_time": [
         "1"
     ],
