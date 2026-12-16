@@ -62,6 +62,7 @@
     "gcode_label_objects": "1",
     "exclude_object": "1",
     "filename_format": "{input_filename_base}_0.4n_{layer_height}mm_{filament_type[initial_tool]}_{print_time}.gcode",
+    "skirt_loops": "2",
     "sparse_infill_density": "100%",
     "internal_solid_infill_pattern": "monotonic",
     "top_surface_pattern": "monotonic",

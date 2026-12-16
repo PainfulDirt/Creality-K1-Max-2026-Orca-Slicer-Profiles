@@ -62,9 +62,9 @@
     "gcode_label_objects": "1",
     "exclude_object": "1",
     "filename_format": "{input_filename_base}_1.0n_{layer_height}mm_{filament_type[initial_tool]}_{print_time}.gcode",
+    "skirt_loops": "2",
     "sparse_infill_density": "10%",
     "sparse_infill_pattern": "lightning",
     "brim_type": "no_brim",
-    "skirt_loops": "0",
     "only_one_wall_top": "1"
 }

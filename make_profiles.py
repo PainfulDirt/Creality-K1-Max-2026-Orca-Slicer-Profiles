@@ -140,7 +140,12 @@ def resolved_machine(parent):
         out.pop(k, None)
     return out
 
+# every process prints a 2-loop skirt
+SKIRT_LOOPS = "2"
+
 def write(kind, name, data):
+    if kind == "process":
+        data["skirt_loops"] = SKIRT_LOOPS
     d = os.path.join(OUT, kind)
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, name + ".json"), "w") as f:
@@ -353,7 +358,7 @@ for n, h in SPEED_BENCHY.items():
         # the first layer stays gentle so it sticks
         "initial_layer_speed": "80", "initial_layer_infill_speed": "120",
         "initial_layer_acceleration": "5000",
-        "brim_type": "no_brim", "skirt_loops": "0", "only_one_wall_top": "1",
+        "brim_type": "no_brim", "only_one_wall_top": "1",
     })
     if n == 0.4:
         # wider lines = fewer passes; the curvy hull never reaches 600mm/s anyway
