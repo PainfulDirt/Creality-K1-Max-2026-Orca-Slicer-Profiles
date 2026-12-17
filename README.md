@@ -45,13 +45,13 @@ The bed is the full 300 × 300 mm, with no keep-out or excluded areas. If your p
 
 ## Speed tiers
 
-**59 profiles** (plus the three Speed Benchy and four Lithophane ones below). Every layer height has **Balanced**, and the other two tiers exist only where they change the print (`tier_makes_sense()` in `make_profiles.py`).
+**60 profiles** (plus the three Speed Benchy and four Lithophane ones below). Every layer height has **Balanced**, and the other two tiers exist only where they change the print (`tier_makes_sense()` in `make_profiles.py`).
 
 | Tier | Where | What |
 |---|---|---|
 | **Balanced** | every layer height | the everyday profile (original names, e.g. `0.20mm Standard @K1 Max Tuned 0.4`) |
 | **Precision** | 0.4, 0.6, 0.8, 1.0 nozzles, fine to standard layers (up to half the nozzle size) | real quality: every feature is capped at **10 mm³/s** melt rate (fully melted plastic, good layer bonding) and accelerations are halved. On big nozzles that is much slower than Balanced: 0.8 at 0.40 mm walls ~30 mm/s, 1.0 at 0.50 mm ~19 mm/s. |
-| **Fast** | 0.2 nozzle (all), 0.4 nozzle 0.06–0.12 mm, 0.6 nozzle 0.12 mm | infill, inner walls and travel at full speed (×2, 20000 mm/s²), outer wall kept gentle (×1.2, shaper-limit acceleration) |
+| **Fast** | 0.2 nozzle (all), 0.4 nozzle 0.06–0.16 mm, 0.6 nozzle 0.12 mm | infill, inner walls and travel at full speed (×2, 10500–12000 mm/s², travel 20000), outer wall kept gentle (×1.2, shaper-limit acceleration) |
 
 Why Fast only there: the stock K1 Max hotend melts ~23 mm³/s of fast PLA, and Orca caps every speed at the filament's max flow, so on standard/coarse layers Balanced is already at that limit. On a 120×120×30 mm block Fast saved 29–41% where it's included (0.2 nozzle at 0.10 mm: 10.0 h → 5.9 h; 0.4 at 0.12 mm: 2.7 h → 1.9 h) and under 11% where it isn't. The 0.2 nozzle has no Precision because it never gets near 10 mm³/s. With a high-flow hotend, raise the filaments' `vol` in `MATERIALS` and re-run the generator: Fast then appears on more layer heights by itself.
 
@@ -92,7 +92,8 @@ Four processes for lithophanes (images whose thickness is the picture), sorted b
 - **Start G-code** is just `START_PRINT`. The printer does the rest itself: glass soak, hot Z re-home, adaptive mesh, nozzle wipe, load-cell nozzle touch and purge. The stock `T0`, which Klipper doesn't know, and the extra Z moves are removed.
 - **Layer progress:** every layer sends `SET_PRINT_STATS_INFO`, so Fluidd and the screen show layer X/Y and "pause at layer" works.
 - **Object labels are on.** The adaptive bed mesh reads them.
-- **Acceleration:** walls 4000–5000, top surfaces 2500–3000, infill 8000–10000, travel 12000. The input shaper result (X 3hump_ei 77.6 Hz, Y ei 52 Hz) gives crisp corners up to roughly 4400–5800 mm/s².
+- **Acceleration:** outer wall 4000, top surfaces 2500–3000, inner walls and infill 6000, travel 12000. The input shaper result (X 3hump_ei 79.2 Hz, Y mzv 44 Hz) gives crisp corners up to roughly 4600 (X) / 5700 (Y) mm/s², so what you see stays below that; rounding inside the part doesn't show, and travel extrudes nothing.
+- **Speeds avoid the frame's vibration peaks:** a Shake&Tune vibration profile (CoreXY motors A/B, 2–400 mm/s) showed peaks at 270 and 319 mm/s and a quiet machine below ~250 mm/s, so infill, solid infill and gap fill on the 0.4 run at 240 mm/s (were 270/250/250).
 - **Jerk is 0**, so Orca no longer overrides the printer's corner velocity of 5 (the value the shaper was tuned with). The stock Creality profile forced 20.
 - **Arc fitting is off.** Klipper's `[gcode_arcs]` resolution is 1 mm, which would turn small circles into visible facets.
 - **Filament start G-code:**

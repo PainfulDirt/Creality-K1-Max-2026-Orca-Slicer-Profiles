@@ -8,6 +8,10 @@ VERSION = "2.3.2.75"          # preset format version of the user's existing pre
 BRAND = "K1 Max Tuned"
 
 # per-nozzle machine + process parameters
+# accelerations (2026-12-17): the input shaper (X 3hump_ei 79.2, Y mzv 44.0) keeps
+# smoothing low up to ~4600 (X) / 5700 (Y): visible features (outer wall, top) stay
+# below that, inner walls/infill a bit above (rounding inside the part doesn't show);
+# travel stays high (nothing is extruded)
 NOZZLES = {
     # parent system printer, layer heights, first layer, retraction, z-hop,
     # speeds: outer, inner, sparse, solid, top, gap, bridge, support, first layer
@@ -16,31 +20,33 @@ NOZZLES = {
               retract=0.8, zhop=0.2, walls=3, generator="arachne",
               top=0.7, bottom=0.5, efc=0.10,
               speed=(100, 150, 150, 120, 80, 80, 20, 80, 30),
-              accel=dict(outer=4000, inner=6000, top=2500, default=8000, travel=12000)),
+              accel=dict(outer=4000, inner=6000, top=2500, default=6000, travel=12000)),
     0.4: dict(parent="Creality K1 Max (0.4 nozzle)",
               layers=[0.06, 0.08, 0.12, 0.16, 0.20, 0.24, 0.28, 0.32], first=0.20,
               retract=0.8, zhop=0.4, walls=2, generator="classic",
               top=1.0, bottom=0.6, efc=0.15,
-              speed=(200, 300, 270, 250, 200, 250, 30, 150, 60),
-              accel=dict(outer=5000, inner=8000, top=3000, default=10000, travel=12000)),
+              # Shake&Tune vibration profile (2026-12-17): peaks at 270 and 319 mm/s,
+              # quiet below ~250 and 274-316 -> infill/gap 240 (was 270/250/250)
+              speed=(200, 300, 240, 240, 200, 240, 30, 150, 60),
+              accel=dict(outer=4000, inner=6000, top=3000, default=6000, travel=12000)),
     0.6: dict(parent="Creality K1 Max (0.6 nozzle)",
               layers=[0.12, 0.18, 0.24, 0.30, 0.36, 0.42], first=0.30,
               retract=1.0, zhop=0.4, walls=2, generator="classic",
               top=1.2, bottom=0.8, efc=0.20,
               speed=(150, 200, 200, 180, 150, 150, 30, 120, 50),
-              accel=dict(outer=5000, inner=8000, top=3000, default=10000, travel=12000)),
+              accel=dict(outer=4000, inner=6000, top=3000, default=6000, travel=12000)),
     0.8: dict(parent="Creality K1 Max (0.8 nozzle)",
               layers=[0.16, 0.24, 0.32, 0.40, 0.48, 0.56], first=0.40,
               retract=1.2, zhop=0.5, walls=2, generator="classic",
               top=1.4, bottom=1.0, efc=0.20,
               speed=(120, 150, 150, 150, 120, 120, 25, 100, 40),
-              accel=dict(outer=4000, inner=6000, top=3000, default=8000, travel=12000)),
+              accel=dict(outer=4000, inner=6000, top=3000, default=6000, travel=12000)),
     1.0: dict(parent="Creality K1 Max (0.8 nozzle)",
               layers=[0.20, 0.30, 0.40, 0.50, 0.60, 0.70], first=0.50,
               retract=1.4, zhop=0.6, walls=2, generator="classic",
               top=1.6, bottom=1.2, efc=0.20,
               speed=(100, 120, 120, 120, 100, 100, 20, 80, 35),
-              accel=dict(outer=4000, inner=6000, top=3000, default=8000, travel=12000)),
+              accel=dict(outer=4000, inner=6000, top=3000, default=6000, travel=12000)),
 }
 
 def fmt(x):

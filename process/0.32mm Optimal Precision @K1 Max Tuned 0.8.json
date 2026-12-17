@@ -40,7 +40,7 @@
     "initial_layer_speed": "40",
     "initial_layer_infill_speed": "40",
     "travel_speed": "400",
-    "default_acceleration": "4000",
+    "default_acceleration": "3000",
     "outer_wall_acceleration": "2000",
     "inner_wall_acceleration": "3000",
     "top_surface_acceleration": "1500",
