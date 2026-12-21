@@ -89,7 +89,15 @@ Four processes for lithophanes (images whose thickness is the picture), sorted b
 
 ## Why the settings are what they are
 
-- **Start G-code** is just `START_PRINT`. The printer does the rest itself: glass soak, hot Z re-home, adaptive mesh, nozzle wipe, load-cell nozzle touch and purge. The stock `T0`, which Klipper doesn't know, and the extra Z moves are removed.
+- **Start G-code** is one `START_PRINT` line. The printer does the rest itself: glass soak, hot Z re-home, adaptive mesh, nozzle wipe, load-cell nozzle touch and purge. The stock `T0`, which Klipper doesn't know, and the extra Z moves are removed. START_PRINT gets these parameters (`START_PARAMS` in `make_profiles.py`), for macros that use them:
+  - `EXTRUDER_TEMP`, `BED_TEMP`, `CHAMBER_TEMP`: first-layer temperatures and the chamber target.
+  - `PROFILE`: the date of these presets (`PRESET_DATE`), so the printer can log which presets sliced the file.
+  - `FILAMENT_NAME`, `FILAMENT_TYPE`: the filament preset and its type, e.g. for per-filament PA/flow on the printer.
+  - `FIRST_LAYER_HEIGHT`: for a first-layer check.
+  - `PRINT_MIN`, `PRINT_MAX`: the corners of the whole first layer, e.g. to put the purge line outside the print.
+  - `NOZZLE`, `PLATE`: the nozzle size and the plate type, so the printer can refuse a wrong nozzle or plate before heating.
+
+  A Klipper/Kalico macro ignores parameters it doesn't read, so a `START_PRINT` that only takes the temperatures works unchanged. `PROFILE`, `FILAMENT_NAME`, `FILAMENT_TYPE` and `PLATE` are in double quotes, because names like `Textured PEI Plate` contain spaces (Klipper removes the quotes); so filament and plate names must not contain `"`.
 - **Layer progress:** every layer sends `SET_PRINT_STATS_INFO`, so Fluidd and the screen show layer X/Y and "pause at layer" works.
 - **Object labels are on.** The adaptive bed mesh reads them.
 - **Acceleration:** outer wall 4000, top surfaces 2500–3000, inner walls and infill 6000, travel 12000. The input shaper result (X 3hump_ei 79.2 Hz, Y mzv 44 Hz) gives crisp corners up to roughly 4600 (X) / 5700 (Y) mm/s², so what you see stays below that; rounding inside the part doesn't show, and travel extrudes nothing.

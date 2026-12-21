@@ -11,7 +11,7 @@ presets in memory, and main() writes them.
 
 Inputs: the tables in this file and base/creality_k1max.json, a frozen
 snapshot of Creality's K1 Max system printers (updated by hand only)."""
-import argparse, copy, json, os, sys, zipfile
+import argparse, copy, json, os, re, sys, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE_FILE = os.path.join(HERE, "base", "creality_k1max.json")
@@ -166,15 +166,49 @@ def process_name(h, n, tier="Balanced"):
     t = "" if tier == "Balanced" else f" {tier}"
     return f"{h:.2f}mm {label(h, n)}{t} @{BRAND} {n:.1f}"
 
+# PROFILE= of START_PRINT: the date of these presets. Bump it whenever the
+# generated presets change, so the printer can log which presets sliced a file.
+PRESET_DATE = "2026-12-21"
+
+# START_PRINT parameters, in order. A START_PRINT macro reads the ones it
+# uses; Klipper/Kalico macros ignore parameters they don't read, so the
+# extras are harmless on printers whose macro takes only the temperatures.
+# The string values are double-quoted (plate types and preset names contain
+# spaces), so filament and plate names must not contain '"'.
+START_PARAMS = {
+    "EXTRUDER_TEMP": "[nozzle_temperature_initial_layer]",
+    "BED_TEMP": "[bed_temperature_initial_layer_single]",
+    "CHAMBER_TEMP": "[overall_chamber_temperature]",
+    "PROFILE": f'"{PRESET_DATE}"',
+    "FILAMENT_NAME": '"{filament_settings_id[initial_tool]}"',
+    "FILAMENT_TYPE": '"{filament_type[initial_tool]}"',
+    "FIRST_LAYER_HEIGHT": "[initial_layer_print_height]",
+    "PRINT_MIN": "{first_layer_print_min[0]},{first_layer_print_min[1]}",
+    "PRINT_MAX": "{first_layer_print_max[0]},{first_layer_print_max[1]}",
+    "NOZZLE": "[nozzle_diameter]",
+    "PLATE": '"{curr_bed_type}"',
+}
+
 START_GCODE = (
     "; START_PRINT: chamber heat soak (ABS/ASA), adaptive glass soak, hot Z\n"
     "; re-home, adaptive mesh, nozzle deep clean, true zero touch, line purge\n"
     "SET_PRINT_STATS_INFO TOTAL_LAYER=[total_layer_count]\n"
-    "START_PRINT EXTRUDER_TEMP=[nozzle_temperature_initial_layer] BED_TEMP=[bed_temperature_initial_layer_single] CHAMBER_TEMP=[overall_chamber_temperature]\n"
+    "START_PRINT " + " ".join(f"{k}={v}" for k, v in START_PARAMS.items()) + "\n"
     "M83\n"
     "G92 E0"
 )
 LAYER_GCODE = ";AFTER_LAYER_CHANGE\n;[layer_z]\nG92 E0\nSET_PRINT_STATS_INFO CURRENT_LAYER={layer_num + 1}"
+
+_START_PARAM_RE = re.compile(r'(\w+)=("[^"]*"|\S+)')
+
+def parse_start_print(gcode):
+    """{param: value} of the single START_PRINT line in gcode, in order, with
+    quoted values kept in their quotes. ValueError unless there is exactly
+    one START_PRINT line."""
+    lines = [l for l in gcode.split("\n") if l.split(" ", 1)[0] == "START_PRINT"]
+    if len(lines) != 1:
+        raise ValueError(f"{len(lines)} START_PRINT lines")
+    return dict(_START_PARAM_RE.findall(lines[0][len("START_PRINT"):]))
 
 BED_AREA = ["0x0", "300x0", "300x300", "0x300"]
 BED_EXCLUDE = []
