@@ -186,7 +186,7 @@ SKIRT_LOOPS = "2"
 # Creality parent in the base snapshot, which must not contain these keys.
 MACHINE_OVERRIDE_KEYS = (
     "type", "name", "inherits", "from", "instantiation", "version",
-    "printer_settings_id", "print_host", "printer_agent", "printer_extruder_id",
+    "printer_settings_id", "printer_variant", "print_host", "printer_agent", "printer_extruder_id",
     "printer_extruder_variant", "nozzle_diameter", "min_layer_height",
     "max_layer_height", "retraction_length", "retraction_speed",
     "deretraction_speed", "z_hop", "printable_area", "bed_exclude_area",
@@ -226,6 +226,9 @@ def build_machines(base):
             "instantiation": "true",
             "version": VERSION,
             "printer_settings_id": name,
+            # Orca matches nozzle-specific presets on this; the parents carry
+            # the parent's nozzle (0.4 on the 0.2 printer, 0.8 on the 1.0)
+            "printer_variant": "%.1f" % n,
             **user_host,
             "nozzle_diameter": [fmt(n)],
             "min_layer_height": [fmt(p["layers"][0])],

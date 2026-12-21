@@ -8,7 +8,7 @@ In OrcaSlicer: **File → Import → Import Configs…**, then choose the zip fo
 
 Then select the printer **K1 Max Tuned (0.4 nozzle)** (or the nozzle you have fitted). Only the processes and filaments that match that nozzle are shown.
 
-The printers are **standalone**: they contain the full *Creality K1 Max* base settings (bed shape, thumbnails, limits) and the Moonraker upload to `10.0.1.129:7125`, but don't link to Creality's presets. So only these profiles appear in their dropdowns, not Creality's own ones (the 0.2 printer used to offer Creality's 0.4-nozzle presets).
+The printers are **standalone**: they contain the full *Creality K1 Max* base settings (bed shape, thumbnails, limits) and the Moonraker upload to `10.0.1.129:7125`, but don't link to Creality's presets. So only these profiles appear in their dropdowns, not Creality's own ones (the 0.2 printer used to offer Creality's 0.4-nozzle presets). Each printer's nozzle variant (`printer_variant`) is set to its own nozzle; the 0.2 and 1.0 printers used to inherit 0.4 and 0.8 from their Creality parents.
 
 ## Bed
 
