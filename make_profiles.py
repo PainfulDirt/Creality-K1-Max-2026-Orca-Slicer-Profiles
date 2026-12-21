@@ -1,9 +1,25 @@
 #!/usr/bin/env python3
 """OrcaSlicer 2.4 user presets for this K1 Max (Simple AF + Kalico, Microprobe +
-load cells, glass bed, 2026-09-28 tuning). Writes machine/process/filament JSON."""
-import json, os, sys
+load cells, glass bed, 2026-09-28 tuning).
 
-OUT = sys.argv[1]
+    python3 make_profiles.py [OUT_DIR]
+
+writes machine/, process/ and filament/ JSON, the all-in-one import zip and
+the per-nozzle zips in releases/ into OUT_DIR (default: this folder).
+Importing the module has no side effects: the build_* functions return the
+presets in memory, and main() writes them.
+
+Inputs: the tables in this file and base/creality_k1max.json, a frozen
+snapshot of Creality's K1 Max system printers (updated by hand only)."""
+import argparse, copy, json, os, sys, zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BASE_FILE = os.path.join(HERE, "base", "creality_k1max.json")
+ZIP_NAME = "K1Max-Tuned-OrcaSlicer-profiles.zip"
+RELEASES = "releases"
+KINDS = ("machine", "process", "filament")
+ZIP_DATE = (1980, 1, 1, 0, 0, 0)
+
 VERSION = "2.3.2.75"          # preset format version of the user's existing presets
 BRAND = "K1 Max Tuned"
 
@@ -81,136 +97,7 @@ MAX_SPEED = 800
 QUALITY_FLOW = 10
 MAX_ACCEL = 20000
 
-def tier_makes_sense(n, h, tier, nozzle):
-    """As few profiles as possible: a tier only where it changes the print.
-    Fast: only where it makes the main extrusion (inner walls + infill) at least
-    15% faster after Orca's flow cap (speed <= max volumetric speed / line
-    width / layer height), judged with the fastest filament. On a 120x120x30
-    block that is -31..-43% print time; elsewhere it was under 11%.
-    Precision: detail to standard layers (up to half the nozzle size) on the
-    0.4-1.0 nozzles; it caps the melt rate at QUALITY_FLOW, so on big nozzles
-    it is much slower than Balanced (which runs at the hotend's limit). The 0.2
-    nozzle never gets near that flow, its Balanced is already slow."""
-    if tier == "Balanced":
-        return True
-    if tier == "Precision":
-        return n in (0.4, 0.6, 0.8, 1.0) and h / n <= 0.5
-    flow = max(m["vol"] for k, m in MATERIALS.items() if k != "PLA Speed Benchy")
-    inner, sparse = nozzle["speed"][1:3]
-    def main(t):
-        f = TIERS[t]["speed"]
-        cap = flow / (n * 1.125 * h)
-        return (min(inner * f, MAX_SPEED, cap) + min(sparse * f, MAX_SPEED, cap)) / 2
-    return main("Fast") >= 1.15 * main("Balanced")
-
-def process_name(h, n, tier="Balanced"):
-    t = "" if tier == "Balanced" else f" {tier}"
-    return f"{h:.2f}mm {label(h, n)}{t} @{BRAND} {n:.1f}"
-
-START_GCODE = (
-    "; START_PRINT: chamber heat soak (ABS/ASA), adaptive glass soak, hot Z\n"
-    "; re-home, adaptive mesh, nozzle deep clean, true zero touch, line purge\n"
-    "SET_PRINT_STATS_INFO TOTAL_LAYER=[total_layer_count]\n"
-    "START_PRINT EXTRUDER_TEMP=[nozzle_temperature_initial_layer] BED_TEMP=[bed_temperature_initial_layer_single] CHAMBER_TEMP=[overall_chamber_temperature]\n"
-    "M83\n"
-    "G92 E0"
-)
-LAYER_GCODE = ";AFTER_LAYER_CHANGE\n;[layer_z]\nG92 E0\nSET_PRINT_STATS_INFO CURRENT_LAYER={layer_num + 1}"
-
-BED_AREA = ["0x0", "300x0", "300x300", "0x300"]
-BED_EXCLUDE = []
-
-SYSTEM = os.path.expanduser("~/.config/OrcaSlicer/system/Creality/machine")
-
-def resolved_machine(parent):
-    """Full settings of a Creality system printer (its whole inherits chain), so
-    our printers can be standalone: then Creality's own process presets don't
-    show up in their dropdowns (the 0.2 printer offered 0.4-nozzle presets)."""
-    import glob
-    presets = {}
-    for f in glob.glob(os.path.join(SYSTEM, "*.json")):
-        try:
-            j = json.load(open(f))
-        except ValueError:
-            continue
-        presets[j.get("name")] = j
-    chain, name = [], parent
-    while name:
-        j = presets[name]
-        chain.append(j)
-        name = j.get("inherits")
-    out = {}
-    for j in reversed(chain):
-        out.update(j)
-    for k in ("inherits", "setting_id", "from", "type", "name", "instantiation"):
-        out.pop(k, None)
-    return out
-
-# every process prints a 2-loop skirt
-SKIRT_LOOPS = "2"
-
-def write(kind, name, data):
-    if kind == "process":
-        data["skirt_loops"] = SKIRT_LOOPS
-    d = os.path.join(OUT, kind)
-    os.makedirs(d, exist_ok=True)
-    with open(os.path.join(d, name + ".json"), "w") as f:
-        json.dump(data, f, indent=4)
-
-# ---------------------------------------------------------------- machines
-user_host = {
-    "print_host": "10.0.1.129:7125",
-    "printer_agent": "moonraker",
-    "printer_extruder_id": ["1"],
-    "printer_extruder_variant": ["Direct Drive Standard"],
-}
-PACKAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                       "K1Max-Tuned-OrcaSlicer-profiles.zip")
-
-def base_machine(n, parent):
-    """Creality's settings for the printer: from Orca's system presets, or,
-    since Orca packs them into .opc files (2026-10), from the machine
-    profile of the previous package, which already holds them resolved."""
-    if os.path.isdir(SYSTEM):
-        return resolved_machine(parent)
-    import zipfile
-    with zipfile.ZipFile(PACKAGE) as z:
-        return json.loads(z.read(printer_name(n) + ".json"))
-
-for n, p in NOZZLES.items():
-    name = printer_name(n)
-    write("machine", name, {
-        **base_machine(n, p["parent"]),
-        "type": "machine",
-        "name": name,
-        "inherits": "",
-        "from": "User",
-        "instantiation": "true",
-        "version": VERSION,
-        "printer_settings_id": name,
-        **user_host,
-        "nozzle_diameter": [fmt(n)],
-        "min_layer_height": [fmt(p["layers"][0])],
-        "max_layer_height": [fmt(p["layers"][-1])],
-        "retraction_length": [fmt(p["retract"])],
-        "retraction_speed": ["40"],
-        "deretraction_speed": ["40"],
-        "z_hop": [fmt(p["zhop"])],
-        # full 300 x 300 bed, no keep-out zones
-        "printable_area": BED_AREA,
-        "bed_exclude_area": BED_EXCLUDE,
-        "machine_start_gcode": START_GCODE,
-        "machine_end_gcode": "END_PRINT",
-        "layer_change_gcode": LAYER_GCODE,
-        "change_filament_gcode": "M600",
-        "machine_pause_gcode": "PAUSE",
-        "thumbnails": ["96x96", "300x300"],
-        "thumbnails_format": "PNG",
-        "default_print_profile": process_name(min(p["layers"], key=lambda h: abs(h / n - 0.5)), n),
-        "default_filament_profile": [f"PETG @{BRAND}"],
-    })
-
-# ---------------------------------------------------------------- filaments
+# filament presets (defined before tier_makes_sense, which reads them)
 MATERIALS = {
     # Kalico MPC feed-forward uses density/heat capacity; M141 sets the
     # temperature at which the chamber fan starts (pellcorp temperature_fan)
@@ -252,9 +139,121 @@ MATERIALS = {
     "ASA":  dict(parent="Creality Generic ASA @K1-all", nozzle=260, bed=100, density=1.07, heat=1.6,
                  vol=16, pa=0.04, chamber=60, aux=0, fan=(0, 30), flow=0.98, chamber_soak=45),
 }
+
+def tier_makes_sense(n, h, tier, nozzle):
+    """As few profiles as possible: a tier only where it changes the print.
+    Fast: only where it makes the main extrusion (inner walls + infill) at least
+    15% faster after Orca's flow cap (speed <= max volumetric speed / line
+    width / layer height), judged with the fastest filament. On a 120x120x30
+    block that is -31..-43% print time; elsewhere it was under 11%.
+    Precision: detail to standard layers (up to half the nozzle size) on the
+    0.4-1.0 nozzles; it caps the melt rate at QUALITY_FLOW, so on big nozzles
+    it is much slower than Balanced (which runs at the hotend's limit). The 0.2
+    nozzle never gets near that flow, its Balanced is already slow."""
+    if tier == "Balanced":
+        return True
+    if tier == "Precision":
+        return n in (0.4, 0.6, 0.8, 1.0) and h / n <= 0.5
+    flow = max(m["vol"] for k, m in MATERIALS.items() if k != "PLA Speed Benchy")
+    inner, sparse = nozzle["speed"][1:3]
+    def main(t):
+        f = TIERS[t]["speed"]
+        cap = flow / (n * 1.125 * h)
+        return (min(inner * f, MAX_SPEED, cap) + min(sparse * f, MAX_SPEED, cap)) / 2
+    return main("Fast") >= 1.15 * main("Balanced")
+
+def process_name(h, n, tier="Balanced"):
+    t = "" if tier == "Balanced" else f" {tier}"
+    return f"{h:.2f}mm {label(h, n)}{t} @{BRAND} {n:.1f}"
+
+START_GCODE = (
+    "; START_PRINT: chamber heat soak (ABS/ASA), adaptive glass soak, hot Z\n"
+    "; re-home, adaptive mesh, nozzle deep clean, true zero touch, line purge\n"
+    "SET_PRINT_STATS_INFO TOTAL_LAYER=[total_layer_count]\n"
+    "START_PRINT EXTRUDER_TEMP=[nozzle_temperature_initial_layer] BED_TEMP=[bed_temperature_initial_layer_single] CHAMBER_TEMP=[overall_chamber_temperature]\n"
+    "M83\n"
+    "G92 E0"
+)
+LAYER_GCODE = ";AFTER_LAYER_CHANGE\n;[layer_z]\nG92 E0\nSET_PRINT_STATS_INFO CURRENT_LAYER={layer_num + 1}"
+
+BED_AREA = ["0x0", "300x0", "300x300", "0x300"]
+BED_EXCLUDE = []
+
+# every process prints a 2-loop skirt
+SKIRT_LOOPS = "2"
+
+# The machine keys our printers set themselves; everything else comes from the
+# Creality parent in the base snapshot, which must not contain these keys.
+MACHINE_OVERRIDE_KEYS = (
+    "type", "name", "inherits", "from", "instantiation", "version",
+    "printer_settings_id", "print_host", "printer_agent", "printer_extruder_id",
+    "printer_extruder_variant", "nozzle_diameter", "min_layer_height",
+    "max_layer_height", "retraction_length", "retraction_speed",
+    "deretraction_speed", "z_hop", "printable_area", "bed_exclude_area",
+    "machine_start_gcode", "machine_end_gcode", "layer_change_gcode",
+    "change_filament_gcode", "machine_pause_gcode", "thumbnails",
+    "thumbnails_format", "default_print_profile", "default_filament_profile",
+)
+
+def load_base(path=BASE_FILE):
+    """Parent printer name -> full settings of that Creality system printer
+    (its whole inherits chain, frozen in base/creality_k1max.json), so our
+    printers can be standalone: then Creality's own process presets don't
+    show up in their dropdowns (the 0.2 printer offered 0.4-nozzle presets).
+    The snapshot is frozen on purpose: a refresh from a local Orca install
+    would silently change every printer. Update it by hand only."""
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)["parents"]
+
+# ---------------------------------------------------------------- machines
+user_host = {
+    "print_host": "10.0.1.129:7125",
+    "printer_agent": "moonraker",
+    "printer_extruder_id": ["1"],
+    "printer_extruder_variant": ["Direct Drive Standard"],
+}
+
+def build_machines(base):
+    out = {}
+    for n, p in NOZZLES.items():
+        name = printer_name(n)
+        out[f"machine/{name}.json"] = {
+            **base[p["parent"]],
+            "type": "machine",
+            "name": name,
+            "inherits": "",
+            "from": "User",
+            "instantiation": "true",
+            "version": VERSION,
+            "printer_settings_id": name,
+            **user_host,
+            "nozzle_diameter": [fmt(n)],
+            "min_layer_height": [fmt(p["layers"][0])],
+            "max_layer_height": [fmt(p["layers"][-1])],
+            "retraction_length": [fmt(p["retract"])],
+            "retraction_speed": ["40"],
+            "deretraction_speed": ["40"],
+            "z_hop": [fmt(p["zhop"])],
+            # full 300 x 300 bed, no keep-out zones
+            "printable_area": BED_AREA,
+            "bed_exclude_area": BED_EXCLUDE,
+            "machine_start_gcode": START_GCODE,
+            "machine_end_gcode": "END_PRINT",
+            "layer_change_gcode": LAYER_GCODE,
+            "change_filament_gcode": "M600",
+            "machine_pause_gcode": "PAUSE",
+            "thumbnails": ["96x96", "300x300"],
+            "thumbnails_format": "PNG",
+            "default_print_profile": process_name(min(p["layers"], key=lambda h: abs(h / n - 0.5)), n),
+            "default_filament_profile": [f"PETG @{BRAND}"],
+        }
+    return out
+
 # ---------------------------------------------------------------- processes
-for n, p, h, tier in [(n, p, h, t) for n, p in NOZZLES.items() for h in p["layers"] for t in TIERS
-                      if tier_makes_sense(n, h, t, p)]:
+def build_processes():
+    out = {}
+    for n, p, h, tier in [(n, p, h, t) for n, p in NOZZLES.items() for h in p["layers"] for t in TIERS
+                          if tier_makes_sense(n, h, t, p)]:
         T = TIERS[tier]
         def sp(v, f=T["speed"], width=n * 1.125):
             v = min(MAX_SPEED, v * f)
@@ -266,7 +265,7 @@ for n, p, h, tier in [(n, p, h, t) for n, p in NOZZLES.items() for h in p["layer
         a = p["accel"]
         fine = h / n <= 0.3
         name = process_name(h, n, tier)
-        write("process", name, {
+        out[f"process/{name}.json"] = {
             "type": "process",
             "name": name,
             "inherits": "0.20mm Standard @Creality K1Max (0.4 nozzle)",
@@ -338,44 +337,53 @@ for n, p, h, tier in [(n, p, h, t) for n, p in NOZZLES.items() for h in p["layer
             "gcode_label_objects": "1",
             "exclude_object": "1",
             "filename_format": "{input_filename_base}_" + f"{n:.1f}" + "n_{layer_height}mm_{filament_type[initial_tool]}_{print_time}.gcode",
-        })
+            # every process prints a 2-loop skirt
+            "skirt_loops": SKIRT_LOOPS,
+        }
+    out.update(build_speed_benchy(out))
+    out.update(build_lithophane(out))
+    return out
 
 # ---------------------------------------------------------------- speed benchy
 # Speed 3DBenchy with the "PLA Speed Benchy" filament. On the 0.4 the path
 # length (not the flow) is the limit, so it prints extra-wide 0.55mm lines.
 SPEED_BENCHY = {0.4: 0.32, 0.8: 0.48, 1.0: 0.60}
-for n, h in SPEED_BENCHY.items():
-    base = json.load(open(os.path.join(OUT, "process",
-                      process_name(h, n) + ".json")))
-    # name starts with letters so Orca sorts these below all the layer heights
-    name = f"Speed Benchy {h:.2f}mm @{BRAND} {n:.1f}"
-    v = "600"
-    base.update({
-        "name": name, "print_settings_id": name,
-        "outer_wall_speed": v, "inner_wall_speed": v, "sparse_infill_speed": v,
-        "internal_solid_infill_speed": v, "top_surface_speed": v, "gap_infill_speed": v,
-        "travel_speed": "800",
-        "default_acceleration": "20000", "outer_wall_acceleration": "20000",
-        "inner_wall_acceleration": "20000", "top_surface_acceleration": "20000",
-        "travel_acceleration": "20000",
-        "wall_loops": "2", "sparse_infill_density": "10%", "sparse_infill_pattern": "lightning",
-        "top_shell_layers": "3", "top_shell_thickness": "0",
-        "bottom_shell_layers": "2", "bottom_shell_thickness": "0",
-        # the first layer stays gentle so it sticks
-        "initial_layer_speed": "80", "initial_layer_infill_speed": "120",
-        "initial_layer_acceleration": "5000",
-        "brim_type": "no_brim", "only_one_wall_top": "1",
-    })
-    if n == 0.4:
-        # wider lines = fewer passes; the curvy hull never reaches 600mm/s anyway
-        for k in ("line_width", "outer_wall_line_width", "inner_wall_line_width",
-                  "sparse_infill_line_width", "internal_solid_infill_line_width",
-                  "top_surface_line_width"):
-            base[k] = "0.55"
-        for k in ("outer_wall_speed", "inner_wall_speed", "sparse_infill_speed",
-                  "internal_solid_infill_speed", "top_surface_speed", "gap_infill_speed"):
-            base[k] = "800"
-    write("process", name, base)
+def build_speed_benchy(processes):
+    """The Speed Benchy processes, each a copy of the Balanced process of its
+    layer height (from processes, the in-memory build)."""
+    out = {}
+    for n, h in SPEED_BENCHY.items():
+        base = copy.deepcopy(processes[f"process/{process_name(h, n)}.json"])
+        # name starts with letters so Orca sorts these below all the layer heights
+        name = f"Speed Benchy {h:.2f}mm @{BRAND} {n:.1f}"
+        v = "600"
+        base.update({
+            "name": name, "print_settings_id": name,
+            "outer_wall_speed": v, "inner_wall_speed": v, "sparse_infill_speed": v,
+            "internal_solid_infill_speed": v, "top_surface_speed": v, "gap_infill_speed": v,
+            "travel_speed": "800",
+            "default_acceleration": "20000", "outer_wall_acceleration": "20000",
+            "inner_wall_acceleration": "20000", "top_surface_acceleration": "20000",
+            "travel_acceleration": "20000",
+            "wall_loops": "2", "sparse_infill_density": "10%", "sparse_infill_pattern": "lightning",
+            "top_shell_layers": "3", "top_shell_thickness": "0",
+            "bottom_shell_layers": "2", "bottom_shell_thickness": "0",
+            # the first layer stays gentle so it sticks
+            "initial_layer_speed": "80", "initial_layer_infill_speed": "120",
+            "initial_layer_acceleration": "5000",
+            "brim_type": "no_brim", "only_one_wall_top": "1",
+        })
+        if n == 0.4:
+            # wider lines = fewer passes; the curvy hull never reaches 600mm/s anyway
+            for k in ("line_width", "outer_wall_line_width", "inner_wall_line_width",
+                      "sparse_infill_line_width", "internal_solid_infill_line_width",
+                      "top_surface_line_width"):
+                base[k] = "0.55"
+            for k in ("outer_wall_speed", "inner_wall_speed", "sparse_infill_speed",
+                      "internal_solid_infill_speed", "top_surface_speed", "gap_infill_speed"):
+                base[k] = "800"
+        out[f"process/{name}.json"] = base
+    return out
 
 # ---------------------------------------------------------------- lithophane
 # Lithophanes: solid plastic whose thickness is the image. Upright (the usual
@@ -388,94 +396,194 @@ LITHOPHANE = {
     0.4: (0.12, 0.08),
     0.2: (0.08, 0.06),
 }
-for n, (upright, flat) in LITHOPHANE.items():
-    for kind, h in (("", upright), (" Flat", flat)):
-        base = json.load(open(os.path.join(OUT, "process",
-                          process_name(h, n) + ".json")))
-        name = f"Lithophane{kind} {h:.2f}mm @{BRAND} {n:.1f}"
-        sp = lambda v: str(round(v * (0.6 if n == 0.2 else 1)))
-        base.update({
-            "name": name, "print_settings_id": name,
-            # solid everywhere: no infill pattern may show through as light
-            "sparse_infill_density": "100%",
-            "internal_solid_infill_pattern": "monotonic",
-            "top_surface_pattern": "monotonic",
-            # Arachne varies the line width with the relief, so thin (bright)
-            # areas are filled without gaps or overlaps
-            "wall_generator": "arachne",
-            "gap_fill_target": "everywhere",
-            # seam on the frame, not across the image
-            "seam_position": "back",
-            "ironing_type": "no ironing",
-            "outer_wall_speed": sp(60), "inner_wall_speed": sp(80),
-            "sparse_infill_speed": sp(80), "internal_solid_infill_speed": sp(80),
-            "top_surface_speed": sp(60), "gap_infill_speed": sp(50),
-            "default_acceleration": "3000", "outer_wall_acceleration": "2000",
-            "inner_wall_acceleration": "3000", "top_surface_acceleration": "2000",
-            "travel_acceleration": "5000",
-        })
-        if kind == "":
+def build_lithophane(processes):
+    """The Lithophane processes, each a copy of the Balanced process of its
+    layer height (from processes, the in-memory build)."""
+    out = {}
+    for n, (upright, flat) in LITHOPHANE.items():
+        for kind, h in (("", upright), (" Flat", flat)):
+            base = copy.deepcopy(processes[f"process/{process_name(h, n)}.json"])
+            name = f"Lithophane{kind} {h:.2f}mm @{BRAND} {n:.1f}"
+            sp = lambda v: str(round(v * (0.6 if n == 0.2 else 1)))
             base.update({
-                # every line is a wall following the image: 0.8-3 mm plates
-                # are walls only, infill just fills thick frames
-                "wall_loops": "6",
-                "top_shell_layers": "4", "bottom_shell_layers": "4",
-                "brim_type": "outer_only", "brim_width": "6",
-                "brim_object_gap": "0",
+                "name": name, "print_settings_id": name,
+                # solid everywhere: no infill pattern may show through as light
+                "sparse_infill_density": "100%",
+                "internal_solid_infill_pattern": "monotonic",
+                "top_surface_pattern": "monotonic",
+                # Arachne varies the line width with the relief, so thin (bright)
+                # areas are filled without gaps or overlaps
+                "wall_generator": "arachne",
+                "gap_fill_target": "everywhere",
+                # seam on the frame, not across the image
+                "seam_position": "back",
+                "ironing_type": "no ironing",
+                "outer_wall_speed": sp(60), "inner_wall_speed": sp(80),
+                "sparse_infill_speed": sp(80), "internal_solid_infill_speed": sp(80),
+                "top_surface_speed": sp(60), "gap_infill_speed": sp(50),
+                "default_acceleration": "3000", "outer_wall_acceleration": "2000",
+                "inner_wall_acceleration": "3000", "top_surface_acceleration": "2000",
+                "travel_acceleration": "5000",
             })
-        else:
-            base.update({
-                # the visible face lies on the bed; the relief's terraces are
-                # top surfaces everywhere
-                "wall_loops": "2",
-                "brim_type": "no_brim",
-                "top_shell_layers": "3", "bottom_shell_layers": "3",
-                "initial_layer_speed": "30", "initial_layer_infill_speed": "40",
-                # a flat plate doesn't sway: the hidden solid core can go faster
-                "inner_wall_speed": sp(100), "internal_solid_infill_speed": sp(150),
-                "default_acceleration": "5000",
-            })
-        write("process", name, base)
+            if kind == "":
+                base.update({
+                    # every line is a wall following the image: 0.8-3 mm plates
+                    # are walls only, infill just fills thick frames
+                    "wall_loops": "6",
+                    "top_shell_layers": "4", "bottom_shell_layers": "4",
+                    "brim_type": "outer_only", "brim_width": "6",
+                    "brim_object_gap": "0",
+                })
+            else:
+                base.update({
+                    # the visible face lies on the bed; the relief's terraces are
+                    # top surfaces everywhere
+                    "wall_loops": "2",
+                    "brim_type": "no_brim",
+                    "top_shell_layers": "3", "bottom_shell_layers": "3",
+                    "initial_layer_speed": "30", "initial_layer_infill_speed": "40",
+                    # a flat plate doesn't sway: the hidden solid core can go faster
+                    "inner_wall_speed": sp(100), "internal_solid_infill_speed": sp(150),
+                    "default_acceleration": "5000",
+                })
+            out[f"process/{name}.json"] = base
+    return out
 
-all_printers = [printer_name(n) for n in NOZZLES]
-for mat, m in MATERIALS.items():
-    name = f"{mat} @{BRAND}"
-    bed = str(m["bed"])
-    write("filament", name, {
-        "type": "filament",
-        "name": name,
-        "inherits": m["parent"],
-        "from": "User",
-        "instantiation": "true",
-        "version": VERSION,
-        "filament_settings_id": [name],
-        "compatible_printers": m.get("printers", all_printers),
-        "compatible_printers_condition": "",
-        "nozzle_temperature": [str(m["nozzle"])],
-        "nozzle_temperature_initial_layer": [str(m["nozzle"])],
-        "hot_plate_temp": [bed], "hot_plate_temp_initial_layer": [bed],
-        "textured_plate_temp": [bed], "textured_plate_temp_initial_layer": [bed],
-        "eng_plate_temp": [bed], "eng_plate_temp_initial_layer": [bed],
-        "cool_plate_temp": [bed], "cool_plate_temp_initial_layer": [bed],
-        "supertack_plate_temp": [bed], "supertack_plate_temp_initial_layer": [bed],
-        "filament_density": [fmt(m["density"])],
-        "filament_max_volumetric_speed": [str(m["vol"])],
-        "filament_flow_ratio": [fmt(m["flow"])],
-        "enable_pressure_advance": ["1"],
-        "pressure_advance": [fmt(m["pa"])],
-        "fan_min_speed": [str(m["fan"][0])],
-        "fan_max_speed": [str(m["fan"][1])],
-        "additional_cooling_fan_speed": [str(m["aux"])],
-        # Chamber Heat Soak on the printer waits for this (0 = no wait)
-        "chamber_temperature": [str(m.get("chamber_soak", 0))],
-        # PLA: the minimum layer time slowed the outer wall 52..159 mm/s layer
-        # to layer on a 30 mm cube = visible bands; keep the outer wall at one
-        # speed and slow down only the inner features
-        **({"dont_slow_down_outer_wall": ["1"]} if mat.startswith("PLA") else {}),
-        **m.get("extra", {}),
-        "filament_start_gcode": ["; filament start gcode\n"
-                                 f"MPC_SET HEATER=extruder FILAMENT_DENSITY={fmt(m['density'])} FILAMENT_HEAT_CAPACITY={fmt(m['heat'])}\n"
-                                 f"M141 S{m['chamber']}"],
-    })
+# ---------------------------------------------------------------- filaments
+def build_filaments():
+    out = {}
+    all_printers = [printer_name(n) for n in NOZZLES]
+    for mat, m in MATERIALS.items():
+        name = f"{mat} @{BRAND}"
+        bed = str(m["bed"])
+        out[f"filament/{name}.json"] = {
+            "type": "filament",
+            "name": name,
+            "inherits": m["parent"],
+            "from": "User",
+            "instantiation": "true",
+            "version": VERSION,
+            "filament_settings_id": [name],
+            "compatible_printers": m.get("printers", all_printers),
+            "compatible_printers_condition": "",
+            "nozzle_temperature": [str(m["nozzle"])],
+            "nozzle_temperature_initial_layer": [str(m["nozzle"])],
+            "hot_plate_temp": [bed], "hot_plate_temp_initial_layer": [bed],
+            "textured_plate_temp": [bed], "textured_plate_temp_initial_layer": [bed],
+            "eng_plate_temp": [bed], "eng_plate_temp_initial_layer": [bed],
+            "cool_plate_temp": [bed], "cool_plate_temp_initial_layer": [bed],
+            "supertack_plate_temp": [bed], "supertack_plate_temp_initial_layer": [bed],
+            "filament_density": [fmt(m["density"])],
+            "filament_max_volumetric_speed": [str(m["vol"])],
+            "filament_flow_ratio": [fmt(m["flow"])],
+            "enable_pressure_advance": ["1"],
+            "pressure_advance": [fmt(m["pa"])],
+            "fan_min_speed": [str(m["fan"][0])],
+            "fan_max_speed": [str(m["fan"][1])],
+            "additional_cooling_fan_speed": [str(m["aux"])],
+            # Chamber Heat Soak on the printer waits for this (0 = no wait)
+            "chamber_temperature": [str(m.get("chamber_soak", 0))],
+            # PLA: the minimum layer time slowed the outer wall 52..159 mm/s layer
+            # to layer on a 30 mm cube = visible bands; keep the outer wall at one
+            # speed and slow down only the inner features
+            **({"dont_slow_down_outer_wall": ["1"]} if mat.startswith("PLA") else {}),
+            **m.get("extra", {}),
+            "filament_start_gcode": ["; filament start gcode\n"
+                                     f"MPC_SET HEATER=extruder FILAMENT_DENSITY={fmt(m['density'])} FILAMENT_HEAT_CAPACITY={fmt(m['heat'])}\n"
+                                     f"M141 S{m['chamber']}"],
+        }
+    return out
 
-print("written to", OUT)
+# ---------------------------------------------------------------- output
+def build_profiles(base):
+    """Every preset: {"machine/<name>.json": dict, "process/...", "filament/..."}.
+    base is load_base()."""
+    out = {}
+    out.update(build_machines(base))
+    out.update(build_processes())
+    out.update(build_filaments())
+    return out
+
+def render_json(data):
+    """The bytes of one preset file: 4-space indent, ASCII, no final newline."""
+    return json.dumps(data, indent=4).encode("ascii")
+
+def build_files(base):
+    return {rel: render_json(d) for rel, d in build_profiles(base).items()}
+
+def release_name(n):
+    return f"K1Max-Tuned-{n:.1f}mm-nozzle.zip"
+
+def release_files(files, n):
+    """The presets of the per-nozzle zip: that nozzle's printer, the processes
+    for it and every filament."""
+    printer = printer_name(n)
+    out = {f"machine/{printer}.json": files[f"machine/{printer}.json"]}
+    for rel, data in files.items():
+        if rel.startswith("process/") and printer in json.loads(data)["compatible_printers"]:
+            out[rel] = data
+        elif rel.startswith("filament/"):
+            out[rel] = data
+    return out
+
+def write_tree(out_dir, files):
+    """Write files ({"<kind>/<name>.json": bytes}) under out_dir. JSON files in
+    the kind folders that are not in files are deleted (stale presets); other
+    files are never touched."""
+    for kind in KINDS:
+        d = os.path.join(out_dir, kind)
+        if not os.path.isdir(d):
+            continue
+        for f in os.listdir(d):
+            if f.endswith(".json") and f"{kind}/{f}" not in files:
+                os.remove(os.path.join(d, f))
+    for rel, data in sorted(files.items()):
+        path = os.path.join(out_dir, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+def zip_order(rel):
+    """Printers first, then processes, then filaments, each sorted by name."""
+    kind, name = rel.split("/", 1)
+    return KINDS.index(kind), name
+
+def write_zip(zip_path, files):
+    """An import zip: flat (<preset name>.json), in zip_order, with fixed dates
+    and modes, so the same presets always give the same bytes. Written to a
+    .tmp file first, so a failure never leaves a half-written zip."""
+    names = [rel.rsplit("/", 1)[-1] for rel in files]
+    dup = sorted({n for n in names if names.count(n) > 1})
+    if dup:
+        raise ValueError(f"two presets named {dup[0]}")
+    os.makedirs(os.path.dirname(os.path.abspath(zip_path)), exist_ok=True)
+    tmp = zip_path + ".tmp"
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+            for rel in sorted(files, key=zip_order):
+                info = zipfile.ZipInfo(rel.rsplit("/", 1)[-1], date_time=ZIP_DATE)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.create_system = 3
+                info.external_attr = 0o100644 << 16
+                z.writestr(info, files[rel])
+        os.replace(tmp, zip_path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Generate the K1 Max Tuned OrcaSlicer presets and zips.")
+    ap.add_argument("out_dir", nargs="?", default=HERE, metavar="OUT_DIR",
+                    help="where machine/, process/, filament/ and the zips go (default: %(default)s)")
+    args = ap.parse_args(argv)
+    # everything is built in memory before anything is written
+    files = build_files(load_base())
+    write_tree(args.out_dir, files)
+    write_zip(os.path.join(args.out_dir, ZIP_NAME), files)
+    for n in NOZZLES:
+        write_zip(os.path.join(args.out_dir, RELEASES, release_name(n)), release_files(files, n))
+    print("written to", args.out_dir)
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())
