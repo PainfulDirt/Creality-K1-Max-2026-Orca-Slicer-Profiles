@@ -16,8 +16,10 @@ from tests.util import ROOT, committed, load_mp, mp, read_zip
 
 
 def build():
-    """Everything from the committed inputs, as main() builds it."""
-    return mp.build_files(mp.load_base())
+    """Everything from the committed inputs, as main() builds it: the base
+    snapshot and learned/filament_store_export.json if present."""
+    learned, _ = mp.learned_input()
+    return mp.build_files(mp.load_base(), learned)
 
 
 def flat(files):

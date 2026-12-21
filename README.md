@@ -107,13 +107,34 @@ Four processes for lithophanes (images whose thickness is the picture), sorted b
 - **Filament start G-code:**
   - `MPC_SET` gives Kalico's MPC hotend control the material's density and heat capacity.
   - `M141` sets the temperature at which the chamber fan kicks in: PLA 35 °C, PETG 40 °C, ABS/ASA 60 °C (so the chamber stays warm).
+  - `SET_PRESSURE_ADVANCE`, the file's only PA command, with a value per nozzle when one is known (see *Learned PA and flow from the printer* below). Orca's own *Pressure advance* switch is off on purpose, so Orca adds no second PA command; the *Pressure advance* field shows the default value.
 - **PLA filaments don't slow down the outer wall** for the minimum layer time ("Don't slow down outer walls"): on small parts the slow-down made the outer wall change speed from layer to layer (52–159 mm/s on a 30 mm cube), which shows as horizontal bands. Only the inner features slow down now.
 - **PETG** uses what printed your good Benchy: 250 °C nozzle, 70 °C bed, flow 0.99. PA is 0.046, from your PA test.
 - **0.2 nozzle:** Arachne walls, and gap fill only on top and bottom surfaces. Orca 2.4.2's gap fill between walls fails on some models at 0.06 and 0.08 mm layers with this nozzle.
 
+## Learned PA and flow from the printer (optional)
+
+If your printer keeps the PA and flow it has measured per filament and nozzle (a filament store with a `FILAMENT_STORE_EXPORT` command), the generator can merge them into the presets. It reads them from a file, never from the network. Without the file nothing changes: the committed presets are generated without one, from the tables in `make_profiles.py`.
+
+1. In the printer's console: `FILAMENT_STORE_EXPORT`. It writes `filament_store_export.json` into the config folder.
+2. Download it to `learned/filament_store_export.json` in this repo, either in Fluidd/Mainsail (the config files → *Download*) or with
+   `curl -fsS --create-dirs -o learned/filament_store_export.json http://<printer>:7125/server/files/config/filament_store_export.json`.
+3. `python3 make_profiles.py` (or `python3 make_profiles.py --learned PATH` for a file elsewhere), then re-import the zip in Orca. It prints how many values were merged, and a warning for each one it skipped.
+
+The file looks like `{"version": 1, "exported": "2026-12-20", "filaments": {"PETG_Rapid_@K1_Max_Tuned|0.6": {"pa": 0.052, "flow": 0.97}}}`: the key is the filament preset name with spaces as `_`, then `|` and the nozzle. A key without `|<nozzle>` means the 0.4 nozzle.
+
+What the generator does with it:
+
+- **PA per nozzle** goes into the filament start G-code: one `SET_PRESSURE_ADVANCE` line, e.g. `SET_PRESSURE_ADVANCE ADVANCE={if nozzle_diameter[0]==0.6}0.052{else}0.046{endif}`. The `else` value is the learned 0.4 PA, or the table value when there is none; the filament's *Pressure advance* field shows the same value.
+- **Flow is shown, not applied.** The learned flow goes only into the filament's notes (e.g. `0.4 nozzle: PA 0.05, flow 0.96 (printer applies M221 S104.2)`); the flow ratio stays the table value. If your printer applies its learned flow itself at print start, set the filament's flow ratio to 1 in Orca, or the flow is corrected twice.
+- Values outside PA 0–0.2 or flow 0.8–1.2, unknown nozzles and broken entries are skipped with a warning. A file that isn't an export at all stops the generator before it writes anything.
+- Filaments in the export that have no preset here are listed and skipped; the generator never creates presets from the export.
+- If you make your own filament from these presets and replace its filament start G-code, keep the `SET_PRESSURE_ADVANCE` line.
+- If you commit presets generated from an export, commit the export too: the tests regenerate with it.
+
 ## Still needs calibrating (Orca → Calibration menu)
 
-- **Pressure advance for each nozzle size.** The PA values are for the 0.4 nozzle. The other nozzles need their own values.
+- **Pressure advance for each nozzle size.** The PA values are for the 0.4 nozzle, and every nozzle uses them until you have better ones. Calibrate the other nozzles and merge them with the export above, or edit the `SET_PRESSURE_ADVANCE` line of the filament start G-code.
 - **Max volumetric speed.** The starting values are PLA 20, PETG 12 (Rapid 14), ABS/ASA 16 mm³/s. PETG Rapid at 18 mm³/s left gaps on the second layer of big flat parts (the first layer is slow, so it looks perfect), so PETG was lowered to safe values. These, not the speed settings, are what limit the 0.8 and 1.0 nozzles, so the Orca max-flow test is worth doing if you use those nozzles a lot.
 - **Flow ratio** for each filament brand.
 

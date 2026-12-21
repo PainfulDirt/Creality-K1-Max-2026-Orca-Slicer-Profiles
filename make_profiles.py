@@ -10,11 +10,14 @@ Importing the module has no side effects: the build_* functions return the
 presets in memory, and main() writes them.
 
 Inputs: the tables in this file and base/creality_k1max.json, a frozen
-snapshot of Creality's K1 Max system printers (updated by hand only)."""
-import argparse, copy, json, os, re, sys, zipfile
+snapshot of Creality's K1 Max system printers (updated by hand only).
+Optional: learned/filament_store_export.json, the PA and flow a printer
+with a filament store has measured (no file = nothing merged)."""
+import argparse, copy, json, math, os, re, sys, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE_FILE = os.path.join(HERE, "base", "creality_k1max.json")
+LEARNED_FILE = os.path.join(HERE, "learned", "filament_store_export.json")
 ZIP_NAME = "K1Max-Tuned-OrcaSlicer-profiles.zip"
 RELEASES = "releases"
 KINDS = ("machine", "process", "filament")
@@ -139,6 +142,162 @@ MATERIALS = {
     "ASA":  dict(parent="Creality Generic ASA @K1-all", nozzle=260, bed=100, density=1.07, heat=1.6,
                  vol=16, pa=0.04, chamber=60, aux=0, fan=(0, 30), flow=0.98, chamber_soak=45),
 }
+
+# ---------------------------------------------------------------- learned values
+# Optional: the printer's export of what it learned per filament and nozzle
+# (FILAMENT_STORE_EXPORT of a filament store on the printer), merged when the
+# file exists; without it the presets come from the tables alone:
+#   {"version": 1, "exported": "<ISO date>",
+#    "filaments": {"<store key>|<nozzle %.1f>": {"pa": float|null,
+#                  "flow": float|null, "z_offset": ..., "shrink_pct": ...}}}
+# Old keys without "|<nozzle>" are the 0.4 nozzle. Only pa and flow are used.
+PA_RANGE = (0.0, 0.2)
+FLOW_RANGE = (0.8, 1.2)     # the filament store's FLOW_MIN, FLOW_MAX
+_EXPORTED_RE = re.compile(r"^[0-9A-Za-z:.+\- ]{1,40}$")
+
+class Learned(dict):
+    """learned[store_name][nozzle] = {"pa": float|None, "flow": float|None},
+    plus the export's date as .exported ("" when unknown)."""
+    exported = ""
+
+def store_key(name):
+    """The printer's key of a filament name (the filament store's filament_key):
+    spaces as "_", quotes removed."""
+    return str(name).replace(" ", "_").replace('"', "").replace("'", "")
+
+def split_key(key):
+    """(store name, nozzle) of an export key: split at the last "|" when the
+    text after it is a finite number, else an old key of the 0.4 nozzle.
+    Names themselves contain "@" (PLA_@K1_Max_Tuned), so "@" never splits."""
+    name, sep, nozzle = key.rpartition("|")
+    if sep and name:
+        try:
+            n = float(nozzle)
+        except ValueError:
+            n = None
+        if n is not None and math.isfinite(n):
+            return name, n
+    return key, 0.4
+
+def _value(key, entry, field, lo, hi, warnings):
+    """entry[field] when it is a finite number within [lo, hi], else None
+    (with a warning unless it is missing or null)."""
+    v = entry.get(field)
+    if v is None:
+        return None
+    f = math.nan
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        try:
+            f = float(v)
+        except OverflowError:   # an int beyond float
+            pass
+    if not (math.isfinite(f) and lo <= f <= hi):
+        warnings.append(f"{key}: {field} {str(v)[:40]!r} is not a number in {lo}..{hi}, dropped")
+        return None
+    return f
+
+def parse_export(data):
+    """(Learned, warnings) from the parsed export. Bad values, unknown
+    nozzles and odd entries are dropped with a warning; a file that is not
+    an export at all raises ValueError."""
+    if not isinstance(data, dict):
+        raise ValueError("not a JSON object")
+    version = data.get("version")
+    if isinstance(version, bool) or version != 1:
+        raise ValueError(f"version {version!r}, expected 1")
+    filaments = data.get("filaments")
+    if not isinstance(filaments, dict):
+        raise ValueError('"filaments" is not an object')
+    warnings = []
+    learned = Learned()
+    exported = data.get("exported")
+    if isinstance(exported, str) and _EXPORTED_RE.fullmatch(exported):
+        learned.exported = exported
+    elif exported is not None:
+        warnings.append(f"exported {str(exported)[:40]!r} is not a date, ignored")
+    found = {}          # (name, nozzle) -> (is new-style key, key, values)
+    for key in sorted(filaments):
+        entry = filaments[key]
+        if not isinstance(entry, dict):
+            warnings.append(f"{key}: not an object, skipped")
+            continue
+        name, nozzle = split_key(key)
+        known = [n for n in NOZZLES if abs(n - nozzle) < 0.01]
+        if not known:
+            warnings.append(f"{key}: no {nozzle:g} nozzle preset, skipped")
+            continue
+        values = {"pa": _value(key, entry, "pa", *PA_RANGE, warnings),
+                  "flow": _value(key, entry, "flow", *FLOW_RANGE, warnings)}
+        if values["pa"] is None and values["flow"] is None:
+            continue
+        new = name != key
+        slot = (name, known[0])
+        if slot in found:
+            old_new, old_key, _ = found[slot]
+            if old_new and not new:
+                warnings.append(f"{key}: {old_key} is newer, {key} ignored")
+                continue
+            warnings.append(f"{old_key}: {key} is newer, {old_key} ignored" if new and not old_new
+                            else f"{old_key}: {key} is the same filament and nozzle, {old_key} ignored")
+        found[slot] = (new, key, values)
+    for (name, nozzle), (_, _, values) in sorted(found.items()):
+        learned.setdefault(name, {})[nozzle] = values
+    return learned, warnings
+
+def load_learned(path=LEARNED_FILE):
+    """The printer's export as parsed JSON (not validated: parse_export does
+    that), or None when there is no export file."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise ValueError(f"{path}: {e}") from None
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except ValueError as e:     # JSONDecodeError and UnicodeDecodeError
+        raise ValueError(f"{path}: not valid JSON: {e}") from None
+
+def learned_input(path=LEARNED_FILE):
+    """(Learned or None, warnings) from the export file at path. ValueError
+    naming the path when the file is not a valid export."""
+    raw = load_learned(path)
+    if raw is None:
+        return None, []
+    try:
+        return parse_export(raw)
+    except ValueError as e:
+        raise ValueError(f"{path}: {e}") from None
+
+def fmt_pa(x):
+    return ("%.4f" % x).rstrip("0").rstrip(".")
+
+def pa_gcode(default_pa, by_nozzle):
+    """The filament's one SET_PRESSURE_ADVANCE line: default_pa, with an Orca
+    {if} branch for each nozzle in by_nozzle ({nozzle: pa}) whose PA differs
+    from it, in nozzle order."""
+    d = fmt_pa(default_pa)
+    branches = [(n, fmt_pa(pa)) for n, pa in sorted(by_nozzle.items()) if fmt_pa(pa) != d]
+    if not branches:
+        return "SET_PRESSURE_ADVANCE ADVANCE=" + d
+    g = "".join("{%s nozzle_diameter[0]==%.1f}%s" % ("if" if i == 0 else "elsif", n, pa)
+                for i, (n, pa) in enumerate(branches))
+    return "SET_PRESSURE_ADVANCE ADVANCE=" + g + "{else}" + d + "{endif}"
+
+def notes_text(by_nozzle, exported):
+    """The filament's notes on what the printer learned ({nozzle: {"pa",
+    "flow"}}); the flow is shown only, the printer applies it itself."""
+    lines = ["Learned on the printer (filament_store export%s):" % (" " + exported if exported else "")]
+    for n, v in sorted(by_nozzle.items()):
+        parts = []
+        if v.get("pa") is not None:
+            parts.append("PA " + fmt_pa(v["pa"]))
+        if v.get("flow") is not None:
+            parts.append("flow %s (printer applies M221 S%.1f)" % (fmt_pa(v["flow"]), 100.0 / v["flow"]))
+        if parts:
+            lines.append("%.1f nozzle: %s" % (n, ", ".join(parts)))
+    return "\n".join(lines)
 
 def tier_makes_sense(n, h, tier, nozzle):
     """As few profiles as possible: a tier only where it changes the print.
@@ -487,12 +646,25 @@ def build_lithophane(processes):
     return out
 
 # ---------------------------------------------------------------- filaments
-def build_filaments():
+def build_filaments(learned=None, warnings=None):
+    """The filament presets, with what the printer learned (Learned or a
+    plain {store name: {nozzle: {"pa", "flow"}}}) merged in: PA per nozzle in
+    the start G-code, flow only as notes. Learned names that match no preset
+    are reported in warnings and never become presets."""
+    learned = learned or {}
+    exported = getattr(learned, "exported", "")
     out = {}
     all_printers = [printer_name(n) for n in NOZZLES]
+    names = {store_key(f"{mat} @{BRAND}") for mat in MATERIALS}
+    if warnings is not None:
+        warnings.extend(f"{k}: no generated preset, not merged" for k in sorted(learned) if k not in names)
     for mat, m in MATERIALS.items():
         name = f"{mat} @{BRAND}"
         bed = str(m["bed"])
+        mine = {n: v for n, v in learned.get(store_key(name), {}).items()
+                if v.get("pa") is not None or v.get("flow") is not None}
+        pa = {n: v["pa"] for n, v in mine.items() if v.get("pa") is not None}
+        default_pa = pa.pop(0.4, m["pa"])
         out[f"filament/{name}.json"] = {
             "type": "filament",
             "name": name,
@@ -513,8 +685,10 @@ def build_filaments():
             "filament_density": [fmt(m["density"])],
             "filament_max_volumetric_speed": [str(m["vol"])],
             "filament_flow_ratio": [fmt(m["flow"])],
-            "enable_pressure_advance": ["1"],
-            "pressure_advance": [fmt(m["pa"])],
+            # one PA source: Orca emits none of its own, the filament start
+            # G-code sets it per nozzle (pressure_advance is for display only)
+            "enable_pressure_advance": ["0"],
+            "pressure_advance": [fmt_pa(default_pa)],
             "fan_min_speed": [str(m["fan"][0])],
             "fan_max_speed": [str(m["fan"][1])],
             "additional_cooling_fan_speed": [str(m["aux"])],
@@ -527,26 +701,30 @@ def build_filaments():
             **m.get("extra", {}),
             "filament_start_gcode": ["; filament start gcode\n"
                                      f"MPC_SET HEATER=extruder FILAMENT_DENSITY={fmt(m['density'])} FILAMENT_HEAT_CAPACITY={fmt(m['heat'])}\n"
-                                     f"M141 S{m['chamber']}"],
+                                     f"M141 S{m['chamber']}\n"
+                                     + pa_gcode(default_pa, pa)],
         }
+        if mine:
+            out[f"filament/{name}.json"]["filament_notes"] = [notes_text(mine, exported)]
     return out
 
 # ---------------------------------------------------------------- output
-def build_profiles(base):
+def build_profiles(base, learned=None, warnings=None):
     """Every preset: {"machine/<name>.json": dict, "process/...", "filament/..."}.
-    base is load_base()."""
+    base is load_base(); learned is parse_export()'s result or None. Warnings
+    are appended to warnings when it is a list."""
     out = {}
     out.update(build_machines(base))
     out.update(build_processes())
-    out.update(build_filaments())
+    out.update(build_filaments(learned, warnings))
     return out
 
 def render_json(data):
     """The bytes of one preset file: 4-space indent, ASCII, no final newline."""
     return json.dumps(data, indent=4).encode("ascii")
 
-def build_files(base):
-    return {rel: render_json(d) for rel, d in build_profiles(base).items()}
+def build_files(base, learned=None, warnings=None):
+    return {rel: render_json(d) for rel, d in build_profiles(base, learned, warnings).items()}
 
 def release_name(n):
     return f"K1Max-Tuned-{n:.1f}mm-nozzle.zip"
@@ -612,9 +790,24 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Generate the K1 Max Tuned OrcaSlicer presets and zips.")
     ap.add_argument("out_dir", nargs="?", default=HERE, metavar="OUT_DIR",
                     help="where machine/, process/, filament/ and the zips go (default: %(default)s)")
+    ap.add_argument("--learned", default=LEARNED_FILE, metavar="PATH",
+                    help="a printer's FILAMENT_STORE_EXPORT file, used if it exists (default: %(default)s)")
     args = ap.parse_args(argv)
     # everything is built in memory before anything is written
-    files = build_files(load_base())
+    try:
+        learned, warnings = learned_input(args.learned)
+    except ValueError as e:
+        print("error:", e, "- nothing written", file=sys.stderr)
+        return 1
+    files = build_files(load_base(), learned, warnings)
+    for w in warnings:
+        print("warning:", w, file=sys.stderr)
+    names = {store_key(f"{mat} @{BRAND}") for mat in MATERIALS}
+    merged = [v for k, by_nozzle in (learned or {}).items() if k in names
+              for v in by_nozzle.values()]
+    print("learned: %d values merged into %d presets" % (
+        sum((v["pa"] is not None) + (v["flow"] is not None) for v in merged),
+        sum(1 for k in (learned or {}) if k in names)))
     write_tree(args.out_dir, files)
     write_zip(os.path.join(args.out_dir, ZIP_NAME), files)
     for n in NOZZLES:
